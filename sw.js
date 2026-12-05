@@ -1,6 +1,6 @@
-// Service worker: makes Ink Bleed installable and lets it open offline.
+// Service worker: makes INK BLD installable and lets it open offline.
 // Bump VERSION when you change the files below so installed copies pick up the update.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = `inkbleed-${VERSION}`;
 const SHELL = [
   './',
