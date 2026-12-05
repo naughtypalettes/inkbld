@@ -30,6 +30,12 @@ npx serve .            # or: python -m http.server
 
 Then open the URL it prints. GitHub Pages works too: turn on Pages for the `main` branch and open `index.html`.
 
+## Install as an app
+
+Ink Bleed is a Progressive Web App. Open it over https (GitHub Pages works) in Chrome and choose **Install app** (desktop) or **Add to Home screen / Install app** (Android) from the ⋮ menu. On iPhone, use Safari's Share → Add to Home Screen. Once installed it opens full screen and works offline; only the fonts and the MP4 muxer need a first online visit to be cached.
+
+The icons in `icons/` and `favicon.ico` are cut from the INK BLEED wordmark in `assets/ink-bleed-8640.jpg` by `scripts/make-icons.py` (needs Pillow). If you change the app's files, bump `VERSION` in `sw.js` so installed copies update.
+
 ## Files
 
 | File | What it does |
@@ -42,3 +48,4 @@ Then open the URL it prints. GitHub Pages works too: turn on Pages for the `main
 | `overlays.js` | Text and sticker layers |
 | `animate.js` | Animation preview and video export |
 | `assets/ink-bleed-8640.jpg` | Artwork: the Figma render upscaled to 8640 × 2700 |
+| `manifest.webmanifest`, `sw.js` | App manifest and service worker (install + offline) |
