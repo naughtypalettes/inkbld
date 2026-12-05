@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b0b0b">
+<title>Ink Bleed — Instagram carousel editor</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Instrument+Serif:ital@0;1&family=Permanent+Marker&family=Press+Start+2P&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<!--
+  Figma 16:1692 "Instagram post - 12": a 4320×1350 frame (fill #d0ff00) holding one
+  image, "Ink Bleed 8K 1", made of four 1080×1350 carousel slides.
+  assets/ink-bleed-8640.jpg = Figma's native 4320×1350 render, upscaled 2× (bicubic + unsharp mask).
+  The preview is drawn to a canvas at the screen's device resolution by the same code that renders
+  exports, so crop / rotate / scramble look identical on screen and in the file.
+  Export needs the page served over http(s): browsers block reading canvas pixels on file://.
+-->
+<main class="app">
+  <section class="stage">
+    <header class="bar">
+      <span class="handle">madebyamar</span>
+      <span class="mode" id="modeLabel"></span>
+      <span class="counter" aria-live="polite"><b id="current">1</b>/<span id="total">4</span></span>
+    </header>
+
+    <div class="area" id="area">
+      <section class="viewer" id="viewer" aria-roledescription="carousel" aria-label="Ink Bleed carousel" tabindex="0">
+        <div class="track" id="track">
+          <img class="orig" id="src" src="assets/ink-bleed-8640.jpg" width="8640" height="2700" decoding="async" fetchpriority="high" alt="" draggable="false">
+          <div class="filtered" id="filtered">
+            <canvas class="art" id="scene" role="img" aria-label="Ink Bleed: a four-slide collage of violet halftone circles, glitched text and a dolphin pop-up window"></canvas>
+          </div>
+          <div class="fx warmth" id="fxWarmth"></div>
+          <div class="fx vignettes" id="fxVignette"><i></i><i></i><i></i><i></i></div>
+          <div class="fx grain" id="fxGrain"></div>
+          <canvas class="layer-canvas" id="layerCanvas" aria-hidden="true"></canvas>
+          <div class="crop-grid" aria-hidden="true"></div>
+          <i class="snap snap-v" id="snapV" aria-hidden="true"></i>
+          <i class="snap snap-h" id="snapH" aria-hidden="true"></i>
+          <div class="layer-sel" id="layerSel" hidden>
+            <span class="h h-rot" data-h="rot" title="Drag to rotate"></span>
+            <span class="h h-scale" data-h="scale" title="Drag to resize"></span>
+            <button class="h h-del" data-h="del" aria-label="Delete layer">×</button>
+          </div>
+        </div>
+        <div class="seams" aria-hidden="true"><i></i><i></i><i></i></div>
+        <button class="nav prev" id="prev" aria-label="Previous slide">‹</button>
+        <button class="nav next" id="next" aria-label="Next slide">›</button>
+        <canvas class="anim-view" id="animView" aria-hidden="true"></canvas>
+        <span class="anim-progress" id="animProgress" aria-hidden="true"></span>
+        <div class="badge-before" aria-hidden="true">Original</div>
+        <div class="hint" id="hint" aria-hidden="true"><span>drag</span></div>
+      </section>
+    </div>
+
+    <footer class="dock">
+      <nav class="dots" id="dots" aria-label="Slides"></nav>
+      <section class="map" aria-label="Full spread">
+        <div class="map-frame" id="map">
+          <canvas id="mapCanvas"></canvas>
+          <div class="lens" id="lens"></div>
+        </div>
+      </section>
+      <p class="res" id="res"></p>
+    </footer>
+  </section>
+
+  <aside class="panel" aria-label="Editor">
+    <div class="panel-head">
+      <div class="tabs" role="tablist" id="tabs">
+        <button role="tab" aria-selected="true"  aria-controls="tab-adjust"   data-tab="adjust">Adjust</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-crop"     data-tab="crop">Crop</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-scramble" data-tab="scramble">Scramble</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-stylize" data-tab="stylize">Stylize</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-overlay" data-tab="overlay">Text &amp; stickers</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-animate" data-tab="animate">Animate</button>
+        <button role="tab" aria-selected="false" aria-controls="tab-export"   data-tab="export">Export</button>
+        <span class="tab-ink" id="tabInk"></span>
+      </div>
+      <div class="tools">
+        <button class="icon" id="undo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+        <button class="icon" id="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">↷</button>
+        <button class="chip" id="compare" title="Hold to see the original (or hold \)">Hold: before</button>
+        <button class="chip" id="reset" title="Reset every edit">Reset all</button>
+      </div>
+    </div>
+
+    <div class="panel-body">
+      <!-- ADJUST -->
+      <div class="tab-panel" role="tabpanel" id="tab-adjust" data-tab="adjust">
+        <section class="group">
+          <h3>Presets</h3>
+          <div class="presets" id="presets"></div>
+        </section>
+        <div id="sliders"></div>
+      </div>
+
+      <!-- CROP & ROTATE -->
+      <div class="tab-panel" role="tabpanel" id="tab-crop" data-tab="crop" hidden>
+        <section class="group">
+          <h3>Aspect ratio</h3>
+          <div class="seg" role="radiogroup" aria-label="Aspect ratio" id="aspect">
+            <button role="radio" data-v="4:5" aria-checked="true">4:5</button>
+            <button role="radio" data-v="3:4" aria-checked="false">3:4</button>
+            <button role="radio" data-v="1:1" aria-checked="false">1:1</button>
+            <button role="radio" data-v="9:16" aria-checked="false">9:16</button>
+          </div>
+          <p class="note">Drag the image to reposition. Pinch, scroll or use the slider to zoom.</p>
+        </section>
+        <section class="group" id="cropSliders"></section>
+        <section class="group">
+          <h3>Rotate &amp; flip</h3>
+          <div class="btn-row">
+            <button class="tool" id="rotL" aria-label="Rotate left 90°"><span>⟲</span>90°</button>
+            <button class="tool" id="rotR" aria-label="Rotate right 90°"><span>⟳</span>90°</button>
+            <button class="tool" id="flipH" aria-label="Flip horizontal" aria-pressed="false"><span>⇋</span>Flip H</button>
+            <button class="tool" id="flipV" aria-label="Flip vertical" aria-pressed="false"><span>⇅</span>Flip V</button>
+          </div>
+          <button class="ghost-btn" id="resetCrop">Reset crop &amp; rotate</button>
+        </section>
+      </div>
+
+      <!-- SCRAMBLE -->
+      <div class="tab-panel" role="tabpanel" id="tab-scramble" data-tab="scramble" hidden>
+        <section class="group">
+          <h3>Randomizer</h3>
+          <p class="note">Cuts the spread into tiles and shuffles them. Every scramble is a new random arrangement, and undo brings the last one back.</p>
+          <button class="dice-btn" id="scrambleBtn"><span class="die" aria-hidden="true">⚄</span><span>Scramble</span></button>
+          <button class="ghost-btn" id="restoreBtn">Restore order</button>
+        </section>
+        <section class="group">
+          <h3>Tile shape</h3>
+          <div class="shapes" role="radiogroup" aria-label="Tile shape" id="tileShape"></div>
+        </section>
+        <section class="group" id="scrambleSliders"></section>
+        <section class="group">
+          <h3>Shuffle tiles</h3>
+          <div class="seg" role="radiogroup" aria-label="Shuffle scope" id="scope2">
+            <button role="radio" data-v="spread" aria-checked="true">Across slides</button>
+            <button role="radio" data-v="slide" aria-checked="false">Within each slide</button>
+          </div>
+          <label class="switch"><input type="checkbox" id="tileFlip"><span class="knob"></span>Randomly flip tiles</label>
+        </section>
+      </div>
+
+      <!-- STYLIZE: dither + ASCII -->
+      <div class="tab-panel" role="tabpanel" id="tab-stylize" data-tab="stylize" hidden>
+        <section class="group">
+          <h3>Effect</h3>
+          <div class="seg" role="radiogroup" aria-label="Stylize effect" id="style">
+            <button role="radio" data-v="none" aria-checked="true">None</button>
+            <button role="radio" data-v="dither" aria-checked="false">Dither</button>
+            <button role="radio" data-v="halftone" aria-checked="false">Halftone</button>
+            <button role="radio" data-v="ascii" aria-checked="false">ASCII</button>
+          </div>
+          <p class="note" id="styleNote">Dither breaks the image into a few colours of dots. Halftone redraws it as print dots. ASCII redraws it as text characters. Each is applied after your adjustments.</p>
+        </section>
+
+        <div id="ditherCtl" hidden>
+          <section class="group">
+            <h3>Algorithm</h3>
+            <div class="seg" role="radiogroup" aria-label="Dither algorithm" id="dAlgo">
+              <button role="radio" data-v="bayer" aria-checked="true">Ordered</button>
+              <button role="radio" data-v="floyd" aria-checked="false">Floyd–S.</button>
+              <button role="radio" data-v="atkinson" aria-checked="false">Atkinson</button>
+            </div>
+            <h3 class="sub">Palette</h3>
+            <div class="swatches" role="radiogroup" aria-label="Dither palette" id="dPalette"></div>
+          </section>
+          <section class="group" id="ditherSliders"></section>
+        </div>
+
+        <div id="halftoneCtl" hidden>
+          <section class="group">
+            <h3>Dot shape</h3>
+            <div class="seg" role="radiogroup" aria-label="Halftone shape" id="hShape">
+              <button role="radio" data-v="dot" aria-checked="true">● Dots</button>
+              <button role="radio" data-v="square" aria-checked="false">■ Squares</button>
+              <button role="radio" data-v="diamond" aria-checked="false">◆ Diamonds</button>
+              <button role="radio" data-v="line" aria-checked="false">≡ Lines</button>
+            </div>
+            <h3 class="sub">Ink</h3>
+            <div class="seg wrap" role="radiogroup" aria-label="Halftone colour" id="hColor">
+              <button role="radio" data-v="ink" aria-checked="true">Paper</button>
+              <button role="radio" data-v="lime" aria-checked="false">Lime</button>
+              <button role="radio" data-v="night" aria-checked="false">Night</button>
+              <button role="radio" data-v="color" aria-checked="false">Colour</button>
+              <button role="radio" data-v="cmyk" aria-checked="false">CMYK</button>
+            </div>
+          </section>
+          <section class="group" id="halftoneSliders"></section>
+        </div>
+
+        <div id="asciiCtl" hidden>
+          <section class="group">
+            <h3>ASCII filters</h3>
+            <div class="looks" id="asciiLooks"></div>
+          </section>
+          <section class="group">
+            <h3>Characters</h3>
+            <div class="seg wrap" role="radiogroup" aria-label="Character set" id="aChars">
+              <button role="radio" data-v="classic" aria-checked="true">Classic</button>
+              <button role="radio" data-v="dense" aria-checked="false">Dense</button>
+              <button role="radio" data-v="blocks" aria-checked="false">░▒▓█</button>
+              <button role="radio" data-v="binary" aria-checked="false">01</button>
+              <button role="radio" data-v="dots" aria-checked="false">·•●</button>
+            </div>
+            <h3 class="sub">Colour</h3>
+            <div class="seg wrap" role="radiogroup" aria-label="ASCII colour" id="aColor">
+              <button role="radio" data-v="lime" aria-checked="true">Lime</button>
+              <button role="radio" data-v="mono" aria-checked="false">Mono</button>
+              <button role="radio" data-v="color" aria-checked="false">Colour</button>
+              <button role="radio" data-v="paper" aria-checked="false">Paper</button>
+              <button role="radio" data-v="matrix" aria-checked="false">Matrix</button>
+            </div>
+          </section>
+          <section class="group" id="asciiSliders">
+            <label class="switch"><input type="checkbox" id="aInvert"><span class="knob"></span>Invert brightness</label>
+          </section>
+        </div>
+
+        <section class="group glitch-group">
+          <h3>Glitch filters</h3>
+          <div class="seg wrap" role="radiogroup" aria-label="Glitch filter" id="gStyle">
+            <button role="radio" data-v="none" aria-checked="true">None</button>
+            <button role="radio" data-v="rgb" aria-checked="false">RGB split</button>
+            <button role="radio" data-v="slice" aria-checked="false">Slice</button>
+            <button role="radio" data-v="vhs" aria-checked="false">VHS</button>
+            <button role="radio" data-v="sort" aria-checked="false">Pixel sort</button>
+            <button role="radio" data-v="corrupt" aria-checked="false">Corrupt</button>
+          </div>
+          <div id="glitchSliders"></div>
+          <button class="ghost-btn" id="reglitch">↻ Re-glitch (new random pattern)</button>
+        </section>
+      </div>
+
+      <!-- TEXT + STICKERS -->
+      <div class="tab-panel" role="tabpanel" id="tab-overlay" data-tab="overlay" hidden>
+        <section class="group">
+          <div class="btn-row two">
+            <button class="tool" id="addText"><span>T</span>Add text</button>
+            <label class="tool" id="addImage"><span>⤒</span>Your image<input type="file" id="stickerFile" accept="image/*" hidden></label>
+          </div>
+          <p class="note" id="layerNote">Drag a layer to move it. Use the corner handle to resize, the top handle to rotate, or pinch with two fingers. Double-click text to edit it.</p>
+        </section>
+
+        <div id="textCtl" hidden>
+          <section class="group">
+            <h3>Text</h3>
+            <textarea id="tText" rows="3" spellcheck="false" aria-label="Text"></textarea>
+            <h3 class="sub">Font</h3>
+            <div class="fonts" role="radiogroup" aria-label="Font" id="tFont"></div>
+            <h3 class="sub">Style</h3>
+            <div class="seg wrap" role="radiogroup" aria-label="Text style" id="tStyle">
+              <button role="radio" data-v="plain">Plain</button>
+              <button role="radio" data-v="shadow">Shadow</button>
+              <button role="radio" data-v="outline">Outline</button>
+              <button role="radio" data-v="box">Box</button>
+              <button role="radio" data-v="neon">Neon</button>
+              <button role="radio" data-v="glitch">Glitch</button>
+            </div>
+            <h3 class="sub">Align</h3>
+            <div class="seg" role="radiogroup" aria-label="Text align" id="tAlign">
+              <button role="radio" data-v="left">Left</button>
+              <button role="radio" data-v="center">Centre</button>
+              <button role="radio" data-v="right">Right</button>
+            </div>
+            <label class="switch"><input type="checkbox" id="tUpper"><span class="knob"></span>All caps</label>
+          </section>
+          <section class="group" id="textSliders"></section>
+        </div>
+
+        <section class="group" id="colorCtl" hidden>
+          <h3>Colour</h3>
+          <div class="colors" role="radiogroup" aria-label="Layer colour" id="lColor"></div>
+        </section>
+
+        <section class="group" id="layerCtl" hidden>
+          <h3>Layer</h3>
+          <div id="layerSliders"></div>
+          <div class="btn-row">
+            <button class="tool" id="lDup"><span>⧉</span>Duplicate</button>
+            <button class="tool" id="lUp"><span>↑</span>Forward</button>
+            <button class="tool" id="lDown"><span>↓</span>Back</button>
+            <button class="tool" id="lDel"><span>×</span>Delete</button>
+          </div>
+        </section>
+
+        <section class="group">
+          <h3>Stickers</h3>
+          <div class="stickers" id="stickerGrid"></div>
+          <h3 class="sub">Emoji</h3>
+          <div class="emoji" id="emojiGrid"></div>
+        </section>
+
+        <section class="group">
+          <h3>Layers</h3>
+          <ol class="layer-list" id="layerList"></ol>
+        </section>
+      </div>
+
+      <!-- ANIMATE -->
+      <div class="tab-panel" role="tabpanel" id="tab-animate" data-tab="animate" hidden>
+        <section class="group">
+          <h3>Motion</h3>
+          <div class="motions" role="radiogroup" aria-label="Motion" id="motions"></div>
+          <p class="note" id="motionNote"></p>
+        </section>
+        <section class="group">
+          <label class="slider">
+            <span class="name">Loop length</span><output id="anDurOut">6 s</output>
+            <input type="range" id="anDur" min="2" max="12" step="1" value="6" aria-label="Loop length">
+          </label>
+          <h3 class="sub">Frame rate</h3>
+          <div class="seg" role="radiogroup" aria-label="Frame rate" id="anFps">
+            <button role="radio" data-v="24" aria-checked="false">24 fps</button>
+            <button role="radio" data-v="30" aria-checked="true">30 fps</button>
+          </div>
+        </section>
+        <section class="group">
+          <button class="dice-btn play-btn" id="playBtn"><span class="ico" aria-hidden="true">▶</span><span class="label">Play preview</span></button>
+          <p class="out-size" id="anOut"></p>
+          <button class="export-btn" id="videoBtn"><span class="fill"></span><span class="label">Export video</span></button>
+          <p class="note">Saves an MP4 where the browser can encode one (Chrome, Edge, Safari), otherwise WebM. Every edit, effect and filter is included.</p>
+        </section>
+      </div>
+
+      <!-- EXPORT -->
+      <div class="tab-panel" role="tabpanel" id="tab-export" data-tab="export" hidden>
+        <section class="group export">
+          <h3>What</h3>
+          <div class="seg" role="radiogroup" aria-label="What to export" id="scope">
+            <button role="radio" data-v="slide" aria-checked="true">This slide</button>
+            <button role="radio" data-v="all" aria-checked="false">All 4</button>
+            <button role="radio" data-v="spread" aria-checked="false">Spread</button>
+          </div>
+          <h3>Size</h3>
+          <div class="seg" role="radiogroup" aria-label="Size" id="size">
+            <button role="radio" data-v="1" aria-checked="true">1×</button>
+            <button role="radio" data-v="2" aria-checked="false">2× hi-res</button>
+          </div>
+          <h3>Format</h3>
+          <div class="seg" role="radiogroup" aria-label="Format" id="format">
+            <button role="radio" data-v="image/png" aria-checked="true">PNG</button>
+            <button role="radio" data-v="image/jpeg" aria-checked="false">JPEG</button>
+          </div>
+          <label class="slider quality" id="qualityRow">
+            <span class="name">JPEG quality</span><output id="qualityOut">92</output>
+            <input type="range" id="quality" min="50" max="100" value="92">
+          </label>
+          <p class="out-size" id="outSize"></p>
+          <button class="export-btn" id="exportBtn"><span class="fill"></span><span class="label">Export</span></button>
+        </section>
+      </div>
+    </div>
+  </aside>
+</main>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="fx.js"></script>
+<script src="app.js"></script>
+<script src="editor.js"></script>
+<script src="overlays.js"></script>
+<script src="animate.js"></script>
+</body>
+</html>
